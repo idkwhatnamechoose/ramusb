@@ -175,7 +175,7 @@ jobs:
       - uses: actions/upload-artifact@v4
         if: always()
         with:
-          name: gui-screenshot
+          name: ramusb-gui-screenshot
           path: gui-screenshot.png
           if-no-files-found: ignore
       - name: Smoke test the executable

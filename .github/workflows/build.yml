@@ -145,6 +145,39 @@ jobs:
             Write-Output "::error title=gui selftest::exit code $($gui.ExitCode)"
             exit $gui.ExitCode
           }
+      - name: Capture a GUI screenshot
+        continue-on-error: true
+        shell: pwsh
+        run: |
+          Add-Type -AssemblyName System.Windows.Forms
+          Add-Type -AssemblyName System.Drawing
+          Add-Type -MemberDefinition '[DllImport("user32.dll")] public static extern bool SetForegroundWindow(IntPtr hWnd);' -Name Win -Namespace Native
+          $proc = Start-Process -FilePath "dist\ramusb-gui.exe" -PassThru
+          for ($i = 0; $i -lt 120; $i++) {
+            $proc.Refresh()
+            if ($proc.MainWindowHandle -ne 0) { break }
+            if ($proc.HasExited) { break }
+            Start-Sleep -Milliseconds 250
+          }
+          $proc.Refresh()
+          if ($proc.MainWindowHandle -ne 0) {
+            [Native.Win]::SetForegroundWindow($proc.MainWindowHandle) | Out-Null
+            Start-Sleep -Seconds 3
+          }
+          $bounds = [System.Windows.Forms.Screen]::PrimaryScreen.Bounds
+          $bmp = New-Object System.Drawing.Bitmap $bounds.Width, $bounds.Height
+          $graphics = [System.Drawing.Graphics]::FromImage($bmp)
+          $graphics.CopyFromScreen($bounds.Location, [System.Drawing.Point]::Empty, $bounds.Size)
+          $bmp.Save("$PWD\gui-screenshot.png")
+          $graphics.Dispose()
+          $bmp.Dispose()
+          if (-not $proc.HasExited) { $proc.Kill() }
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: gui-screenshot
+          path: gui-screenshot.png
+          if-no-files-found: ignore
       - name: Smoke test the executable
         shell: pwsh
         run: |

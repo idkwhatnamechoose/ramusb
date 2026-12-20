@@ -50,7 +50,27 @@ jobs:
         run: |
           python -c "from ramusb.windows import winfsp_available; ok, detail = winfsp_available(); print(ok, detail); raise SystemExit(0 if ok else 1)"
       - name: Pytest
-        run: pytest -q -ra
+        run: pytest -q -ra --junitxml=junit.xml
+      - name: Report test failures as annotations
+        if: always()
+        shell: pwsh
+        run: |
+          if (Test-Path junit.xml) {
+            Select-Xml -Path junit.xml -XPath "//testcase[failure or error]" | ForEach-Object {
+              $node = $_.Node
+              if ($node.failure) { $text = [string]$node.failure.InnerText }
+              else { $text = [string]$node.error.InnerText }
+              $text = $text -replace "`r?`n", " | "
+              if ($text.Length -gt 900) { $text = $text.Substring(0, 900) }
+              Write-Output "::error title=$($node.classname).$($node.name)::$text"
+            }
+          }
+      - name: Upload pytest report
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: windows-pytest-report
+          path: junit.xml
       - name: Doctor
         run: ramusb doctor
 

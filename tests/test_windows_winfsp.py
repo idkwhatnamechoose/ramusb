@@ -39,8 +39,17 @@ def test_winfsp_ram_volume_roundtrip():
         assert os.path.isfile(os.path.join(root, "sub", "renamed.bin"))
         os.unlink(os.path.join(root, "sub", "renamed.bin"))
         os.rmdir(os.path.join(root, "sub"))
+        from ramusb.mounts import _pid_alive, load_mount_states
+
+        states = load_mount_states()
+        assert _pid_alive(os.getpid()), "own pid should be alive"
+        assert session.path in states, (session.path, states)
         mounts = ramusb_mounts()
-        assert any(mount.path == session.path for mount in mounts)
+        assert any(mount.path == session.path for mount in mounts), (
+            session.path,
+            mounts,
+            states,
+        )
     finally:
         session.close()
     assert not any(mount.path == session.path for mount in ramusb_mounts())

@@ -103,8 +103,9 @@ jobs:
       - name: Build ramusb.exe
         shell: pwsh
         run: |
+          $icon = (Resolve-Path packaging\ramusb.ico).Path
           pyinstaller --noconfirm --clean --onefile --name ramusb --paths . `
-            --icon packaging\ramusb.ico `
+            --icon $icon `
             --distpath dist --workpath build\pyinstaller --specpath build `
             --collect-all winfspy --exclude-module winfspy.tests --exclude-module pytest `
             --hidden-import winfspy.plumbing._bindings --hidden-import _cffi_backend `
@@ -119,8 +120,9 @@ jobs:
       - name: Build ramusb-gui.exe
         shell: pwsh
         run: |
+          $icon = (Resolve-Path packaging\ramusb.ico).Path
           pyinstaller --noconfirm --clean --onefile --windowed --name ramusb-gui --paths . `
-            --icon packaging\ramusb.ico `
+            --icon $icon `
             --distpath dist --workpath build\pyinstaller-gui --specpath build `
             --collect-all winfspy --exclude-module winfspy.tests --exclude-module pytest `
             --hidden-import winfspy.plumbing._bindings --hidden-import _cffi_backend `

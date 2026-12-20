@@ -100,7 +100,7 @@ jobs:
           pip install -e ".[windows]" pyinstaller
       - name: Build ramusb.exe
         run: |
-          pyinstaller --noconfirm --clean --onefile --name ramusb `
+          pyinstaller --noconfirm --clean --onefile --name ramusb --paths . `
             --distpath dist --workpath build\pyinstaller --specpath build `
             --collect-all winfspy --exclude-module winfspy.tests --exclude-module pytest `
             --hidden-import winfspy.plumbing._bindings `

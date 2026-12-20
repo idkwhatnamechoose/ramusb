@@ -10,6 +10,7 @@ import time
 
 import pytest
 
+from ramusb.compat import geteuid
 from ramusb.devices.memory import MemoryDevice
 from ramusb.fuse.server import FuseServer, fuse_available
 from ramusb.mounts import is_mounted, unmount
@@ -288,7 +289,7 @@ def test_cli_mount_and_sigint(tmp_path):
 
 
 @pytest.mark.skipif(
-    os.geteuid() != 0 or os.environ.get("RAMUSB_TEST_TMPFS") != "1",
+    geteuid() != 0 or os.environ.get("RAMUSB_TEST_TMPFS") != "1",
     reason="tmpfs-тест запускается под root с RAMUSB_TEST_TMPFS=1",
 )
 def test_tmpfs_backend(tmp_path):

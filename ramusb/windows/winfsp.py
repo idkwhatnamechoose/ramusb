@@ -76,7 +76,7 @@ class WinFspServer:
             kernel32.GetDriveTypeW.argtypes = [ctypes.c_wchar_p]
             kernel32.GetDriveTypeW.restype = ctypes.c_uint
             drive = self.mountpoint + "\\"
-            if kernel32.GetDriveTypeW(drive) != 0:
+            if kernel32.GetDriveTypeW(drive) not in (0, 1):
                 raise BackendError("диск %s уже используется" % self.mountpoint)
         elif not force:
             try:

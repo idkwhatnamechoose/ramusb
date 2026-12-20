@@ -161,7 +161,7 @@ def _windows_mount_alive(mountpoint: str, state=None) -> bool:
         kernel32.GetDriveTypeW.argtypes = [ctypes.c_wchar_p]
         kernel32.GetDriveTypeW.restype = ctypes.c_uint
         drive = path.rstrip("\\/") + "\\"
-        if kernel32.GetDriveTypeW(drive) == 0:
+        if kernel32.GetDriveTypeW(drive) in (0, 1):  # UNKNOWN / NO_ROOT_DIR
             return False
     elif not os.path.isdir(path):
         return False

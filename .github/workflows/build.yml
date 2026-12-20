@@ -61,7 +61,7 @@ jobs:
               if ($node.failure) { $text = [string]$node.failure.InnerText }
               else { $text = [string]$node.error.InnerText }
               $text = $text -replace "`r?`n", " | "
-              if ($text.Length -gt 900) { $text = $text.Substring(0, 900) }
+              if ($text.Length -gt 4000) { $text = $text.Substring($text.Length - 4000) }
               Write-Output "::error title=$($node.classname).$($node.name)::$text"
             }
           }

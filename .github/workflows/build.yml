@@ -171,12 +171,15 @@ jobs:
           $bmp.Save("$PWD\gui-screenshot.png")
           $graphics.Dispose()
           $bmp.Dispose()
+          [Convert]::ToBase64String([IO.File]::ReadAllBytes("$PWD\gui-screenshot.png")) | Set-Content "$PWD\gui-screenshot.b64" -NoNewline
           if (-not $proc.HasExited) { $proc.Kill() }
       - uses: actions/upload-artifact@v4
         if: always()
         with:
           name: ramusb-gui-screenshot
-          path: gui-screenshot.png
+          path: |
+            gui-screenshot.png
+            gui-screenshot.b64
           if-no-files-found: ignore
       - name: Smoke test the executable
         shell: pwsh

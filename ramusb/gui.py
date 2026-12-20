@@ -1419,8 +1419,18 @@ def main(hide_console: bool = False) -> int:
         _fatal("Не удалось открыть графический интерфейс: %s" % exc, quiet=selftest)
         return 1
     if selftest:
-        root.withdraw()
-        root.update_idletasks()
+        try:
+            app = App(root)
+            root.update_idletasks()
+            root.update()
+            app._alive = False
+        except Exception as exc:  # pragma: no cover - build smoke test
+            _fatal("Ошибка графического интерфейса: %s" % exc, quiet=True)
+            try:
+                root.destroy()
+            except tk.TclError:
+                pass
+            return 1
         root.destroy()
         return 0
     try:

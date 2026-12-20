@@ -101,14 +101,23 @@ jobs:
           python -m pip install --upgrade pip
           pip install -e ".[windows]" pyinstaller
       - name: Build ramusb.exe
+        shell: pwsh
         run: |
           pyinstaller --noconfirm --clean --onefile --name ramusb --paths . `
             --icon packaging\ramusb.ico `
             --distpath dist --workpath build\pyinstaller --specpath build `
             --collect-all winfspy --exclude-module winfspy.tests --exclude-module pytest `
             --hidden-import winfspy.plumbing._bindings --hidden-import _cffi_backend `
-            packaging\windows_entry.py
+            packaging\windows_entry.py 2>&1 | Tee-Object -FilePath pyinstaller-cli.log
+          if ($LASTEXITCODE -ne 0) {
+            $text = [string](Get-Content pyinstaller-cli.log -Raw)
+            $text = $text -replace "`r?`n", " | "
+            if ($text.Length -gt 4000) { $text = $text.Substring($text.Length - 4000) }
+            Write-Output "::error title=pyinstaller cli::$text"
+            exit $LASTEXITCODE
+          }
       - name: Build ramusb-gui.exe
+        shell: pwsh
         run: |
           pyinstaller --noconfirm --clean --onefile --windowed --name ramusb-gui --paths . `
             --icon packaging\ramusb.ico `
@@ -117,7 +126,14 @@ jobs:
             --hidden-import winfspy.plumbing._bindings --hidden-import _cffi_backend `
             --hidden-import tkinter --hidden-import tkinter.ttk --hidden-import tkinter.font `
             --hidden-import tkinter.filedialog --hidden-import tkinter.messagebox `
-            packaging\windows_gui_entry.py
+            packaging\windows_gui_entry.py 2>&1 | Tee-Object -FilePath pyinstaller-gui.log
+          if ($LASTEXITCODE -ne 0) {
+            $text = [string](Get-Content pyinstaller-gui.log -Raw)
+            $text = $text -replace "`r?`n", " | "
+            if ($text.Length -gt 4000) { $text = $text.Substring($text.Length - 4000) }
+            Write-Output "::error title=pyinstaller gui::$text"
+            exit $LASTEXITCODE
+          }
       - name: Smoke test the GUI executable
         shell: pwsh
         run: |

@@ -72,7 +72,17 @@ jobs:
           name: windows-pytest-report
           path: junit.xml
       - name: Doctor
-        run: ramusb doctor
+        shell: pwsh
+        run: |
+          ramusb doctor 2>&1 | Tee-Object doctor.log
+          $code = $LASTEXITCODE
+          if ($code -ne 0) {
+            $text = [string](Get-Content doctor.log -Raw)
+            $text = $text -replace "`r?`n", " | "
+            if ($text.Length -gt 3500) { $text = $text.Substring($text.Length - 3500) }
+            Write-Output "::error title=ramusb doctor::$text"
+            exit $code
+          }
 
   build-windows:
     name: Windows executable

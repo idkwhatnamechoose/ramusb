@@ -227,6 +227,15 @@ jobs:
         env:
           GH_TOKEN: ${{ github.token }}
         run: |
-          gh release view "$GITHUB_REF_NAME" >/dev/null 2>&1 || \
-            gh release create "$GITHUB_REF_NAME" --generate-notes
-          gh release upload "$GITHUB_REF_NAME" artifacts/* --clobber
+          set -u
+          if ! err=$(gh release view "$GITHUB_REF_NAME" 2>&1); then
+            if ! err=$(gh release create "$GITHUB_REF_NAME" --verify-tag --generate-notes 2>&1); then
+              echo "::error title=release create::$(printf '%s' "$err" | tail -c 1500)"
+              exit 1
+            fi
+          fi
+          if ! err=$(gh release upload "$GITHUB_REF_NAME" artifacts/* --clobber 2>&1); then
+            echo "::error title=release upload::$(printf '%s' "$err" | tail -c 1500)"
+            exit 1
+          fi
+          gh release view "$GITHUB_REF_NAME" --json url,assets --jq '"release: " + .url + " assets: " + ([.assets[].name] | join(", "))'

@@ -124,7 +124,7 @@ def _pid_alive(pid) -> bool:
         kernel32.WaitForSingleObject.argtypes = [wintypes.HANDLE, wintypes.DWORD]
         kernel32.WaitForSingleObject.restype = wintypes.DWORD
         kernel32.CloseHandle.argtypes = [wintypes.HANDLE]
-        process = kernel32.OpenProcess(0x1000, False, pid)  # SYNCHRONIZE
+        process = kernel32.OpenProcess(0x00100000, False, pid)  # SYNCHRONIZE
         if not process:
             return False
         try:

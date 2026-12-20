@@ -1,9 +1,15 @@
 # ramusb — RAM и VRAM как накопитель
 
 `ramusb` превращает оперативную память (**RAM**) или память видеокарты
-(**VRAM**) в обычный каталог-накопитель, размер которого вы выбираете вручную
-из реально доступного объёма. Внутри можно создавать файлы и папки, работать с
-ними любыми программами — для системы это выглядит как смонтированный диск.
+(**VRAM**) в накопитель, размер которого вы выбираете вручную из реально
+доступного объёма. Внутри можно создавать файлы и папки и работать с ними
+любыми программами.
+
+* **Linux** — каталог, смонтированный через `tmpfs` или FUSE.
+* **Windows** — отдельная буква диска (например, `R:`) через драйвер WinFsp.
+
+Содержимое живёт только в памяти: после отмонтирования, перезагрузки или
+падения процесса данные пропадают.
 
 ```
 $ ramusb
@@ -26,11 +32,13 @@ RAM-накопитель: /mnt/ramusb-ram; размер: 5.58 GiB; бэкенд:
 
 ## Возможности
 
-* **RAM-диск** двумя способами:
-  * `tmpfs` — нативный диск ядра, максимальная скорость (нужен root);
-  * собственный **FUSE**-диск — работает без root, если `tmpfs` недоступен.
-* **VRAM-диск** — файловая система в памяти видеокарты через FUSE, с выделением
-  памяти через **CUDA** (NVIDIA) или **OpenCL** (NVIDIA/AMD/Intel).
+* **RAM-диск**:
+  * Linux: `tmpfs` — нативный диск ядра, максимальная скорость (нужен root);
+  * Linux: собственный **FUSE**-диск — работает без root, если `tmpfs` недоступен;
+  * Windows: том WinFsp с отдельной буквой диска.
+* **VRAM-диск** — файловая система в памяти видеокарты (FUSE в Linux, WinFsp в
+  Windows), с выделением памяти через **CUDA** (NVIDIA) или **OpenCL**
+  (NVIDIA/AMD/Intel).
 * **Ручной размер**: `4G`, `512M`, `1.5GiB`, `100%`, `37%` — с проверкой, что
   запрошенный объём помещается в доступную память.
 * **Резерв памяти**: по умолчанию оставляется 8% RAM и 5% VRAM (не меньше
@@ -40,9 +48,9 @@ RAM-накопитель: /mnt/ramusb-ram; размер: 5.58 GiB; бэкенд:
   `--lazy` — по мере записи).
 * **Интерактивный мастер** без аргументов, понятные ошибки на русском,
   команда `ramusb doctor` для диагностики.
-* **Без Python-зависимостей**: CUDA/OpenCL/FUSE подключаются через `ctypes`,
+* **Минимум зависимостей**: CUDA/OpenCL/FUSE подключаются через `ctypes`,
   протокол FUSE реализован самостоятельно — не нужны `libfuse2`, `fusepy`,
-  PyTorch и т.п.
+  PyTorch и т.п. В Windows используется устанавливаемый отдельно WinFsp.
 * Один и тот же движок файловой системы для RAM и VRAM: юнит-тесты и
   FUSE-интеграция без видеокарты.
 
@@ -68,14 +76,19 @@ RAM-накопитель: /mnt/ramusb-ram; размер: 5.58 GiB; бэкенд:
   поэтому сегменты автоматически подстраиваются под драйвер.
 * `tmpfs`-режим не использует FUSE вообще: ядро само управляет страницами и
   отдаёт максимальную скорость. FUSE-режим нужен для VRAM и для работы без root.
+* В Windows вместо FUSE используется **WinFsp**: тот же движок `Volume`
+  подключается к драйверу WinFsp и появляется как буква диска. Это не нативный
+  RAM-диск ядра, поэтому скорость ниже, чем у `tmpfs`, но данные RAM и VRAM
+  остаются в памяти и не пишутся на SSD.
 
 ### Откуда берётся доступный объём
 
 | Память | Источник |
 | --- | --- |
-| RAM | `/proc/meminfo` (`MemAvailable`) с учётом лимитов cgroup v1/v2 |
+| RAM (Linux) | `/proc/meminfo` (`MemAvailable`) с учётом лимитов cgroup v1/v2 |
+| RAM (Windows) | `GlobalMemoryStatusEx` (`ullAvailPhys`/`ullTotalPhys`) |
 | VRAM (NVIDIA) | `nvidia-smi --query-gpu=memory.total,memory.free` |
-| VRAM (AMD) | `rocm-smi --showmeminfo vram --json` |
+| VRAM (AMD, Linux) | `rocm-smi --showmeminfo vram --json` |
 | VRAM (запасной вариант) | CUDA `cudaMemGetInfo`, затем OpenCL (`CL_DEVICE_GLOBAL_MEM_SIZE`) |
 
 Если свободный объём VRAM узнать нельзя (только OpenCL), `ramusb` честно
@@ -84,8 +97,8 @@ RAM-накопитель: /mnt/ramusb-ram; размер: 5.58 GiB; бэкенд:
 
 ## Требования
 
-* **Linux** (используются `/proc`, `tmpfs`, `/dev/fuse`). Windows и macOS не
-  поддерживаются.
+### Linux
+
 * **Python 3.9+**.
 * Для FUSE: устройство `/dev/fuse` и утилита `fusermount3` (пакет `fuse3`).
   ```bash
@@ -97,7 +110,23 @@ RAM-накопитель: /mnt/ramusb-ram; размер: 5.58 GiB; бэкенд:
 * Для VRAM: драйвер NVIDIA/AMD/Intel и одна из библиотек — `libcudart` (CUDA)
   или `libOpenCL`. Проверка: `ramusb doctor`.
 
+### Windows
+
+* **Windows 10/11 x64**.
+* Установленный **[WinFsp](https://winfsp.dev/)** (драйвер и DLL). Без него
+  Windows-версия не сможет создать диск. Установка WinFsp требует прав
+  администратора, после установки `ramusb` можно запускать обычным
+  пользователем.
+* **Готовый `ramusb.exe`** — ничего дополнительно ставить не нужно, кроме
+  WinFsp. В архив уже входит Python и `winfspy`.
+* Если запускать из исходников: Python **3.10/3.11** (для `winfspy` есть
+  колёса; для 3.12+ используйте готовый `.exe`).
+* Для VRAM: драйвер NVIDIA/AMD и OpenCL или CUDA runtime. Проверка:
+  `ramusb.exe doctor`.
+
 ## Установка
+
+### Linux
 
 ```bash
 # из репозитория, в отдельное окружение (рекомендуется)
@@ -112,7 +141,24 @@ python3 -m ramusb
 
 Зависимостей нет: всё, что нужно, уже есть в стандартной библиотеке Python.
 
+### Windows
+
+1. Установите [WinFsp](https://winfsp.dev/) (MSI, нужен администратор).
+2. Скачайте `ramusb-windows-x64.zip` из раздела **Actions → build** или из
+   GitHub Release, распакуйте и запустите `ramusb.exe`.
+
+Либо из исходников (Python 3.11):
+
+```powershell
+pip install -e ".[windows]"
+ramusb doctor
+```
+
+Готовый `.exe` собирается автоматически в GitHub Actions (см. ниже).
+
 ## Быстрый старт
+
+### Linux
 
 ```bash
 ramusb
@@ -122,7 +168,30 @@ ramusb
 резерва, спросит размер, каталог и способ монтирования. После монтирования
 накопитель работает как обычный каталог; `Ctrl+C` отмонтирует его.
 
-### RAM-диск без root (FUSE)
+### Windows
+
+```powershell
+ramusb.exe
+```
+
+Мастер выберет свободную букву диска (обычно `R:`), спросит размер и тип
+памяти. Во время работы диска окно `ramusb.exe` должно оставаться открытым:
+процесс обслуживает файловую систему. `Ctrl+C` отмонтирует диск.
+
+```powershell
+ramusb.exe doctor
+ramusb.exe list
+ramusb.exe mount ram -s 2G -p R:
+ramusb.exe mount vram -s 4G -p V:
+ramusb.exe status
+ramusb.exe umount R:
+```
+
+Если буква не указана, выбирается первая свободная. Можно указать и пустой
+каталог вместо буквы: `-p C:\ramdisk` (каталог будет точкой монтирования
+WinFsp).
+
+### RAM-диск без root (Linux, FUSE)
 
 ```bash
 ramusb mount ram --size 2G --path ~/ramdisk
@@ -135,7 +204,7 @@ ramusb umount ~/ramdisk
 Процесс `ramusb` должен оставаться запущенным, пока диск нужен. Это
 естественно для FUSE: он обслуживает запросы файловой системы.
 
-### RAM-диск через tmpfs (быстрее, нужен root)
+### RAM-диск через tmpfs (Linux, быстрее, нужен root)
 
 ```bash
 sudo env PATH="$PATH" ramusb mount ram --size 4G --path /mnt/ramusb-ram --detach
@@ -144,15 +213,16 @@ sudo env PATH="$PATH" ramusb umount /mnt/ramusb-ram
 ```
 
 `--detach` работает только с `tmpfs`: диск остаётся смонтированным после
-завершения команды. Для FUSE этот флаг не нужен и не поддерживается.
+завершения команды. Для FUSE и Windows этот флаг не поддерживается.
 
 ### VRAM-диск
 
 ```bash
+# Linux: GPU 0, 6 GiB VRAM, FUSE, CUDA или OpenCL автоматически
 ramusb mount vram --size 6G --path ~/vramdisk
-# GPU 0, 6 GiB VRAM, FUSE, CUDA или OpenCL автоматически
 
-ramusb mount vram --size 70% --gpu 1 --provider opencl --lazy
+# Windows: буква V:, тот же выбор провайдера
+ramusb.exe mount vram --size 6G -p V:
 ```
 
 `--lazy` не резервирует всю VRAM сразу: память выделяется сегментами по мере
@@ -167,10 +237,10 @@ ramusb list --json                  # для скриптов
 ramusb mount ram -s 60%            # 60% от доступного после резерва
 ramusb mount ram -s 1.5GiB --backend fuse
 ramusb mount vram -s 8G --reserve 1G
-ramusb mount ram -s 2G --allow-other   # доступ другим пользователям
+ramusb mount ram -s 2G --allow-other   # доступ другим пользователям (Linux)
 ramusb status                       # смонтированные ramusb-накопители
 ramusb umount /mnt/ramusb-ram --lazy
-ramusb doctor                       # FUSE, root, GPU, CUDA, OpenCL
+ramusb doctor                       # FUSE/WinFsp, root, GPU, CUDA, OpenCL
 ```
 
 ## Размеры и резерв
@@ -207,7 +277,7 @@ ramusb mount vram -s 8G --reserve 0     # на свой страх и риск
 ramusb                          интерактивный мастер
 ramusb list [--json]            доступная RAM/VRAM и допустимые размеры
 ramusb mount ram|vram -s SIZE   смонтировать накопитель
-       [-p PATH] [--backend auto|tmpfs|fuse] [--provider auto|cuda|opencl]
+       [-p PATH|R:] [--backend auto|tmpfs|fuse|winfsp] [--provider auto|cuda|opencl]
        [--gpu N] [--reserve SIZE] [--lazy] [--allow-other] [--force] [--detach]
 ramusb umount PATH [--lazy]     отмонтировать
 ramusb status [--json]          что смонтировано
@@ -216,8 +286,9 @@ ramusb wizard                   то же, что запуск без аргум
 ```
 
 `--force` разрешает монтирование поверх непустого каталога (его содержимое
-станет недоступно, пока диск смонтирован). `--allow-other` требует
-`user_allow_other` в `/etc/fuse.conf`.
+станет недоступно, пока диск смонтирован). `--allow-other` действует только в
+Linux/FUSE и требует `user_allow_other` в `/etc/fuse.conf`. В Windows `-p`
+может быть буквой диска (`R:`) или путём к пустому каталогу.
 
 ## Ограничения и предостережения
 
@@ -235,16 +306,23 @@ ramusb wizard                   то же, что запуск без аргум
   VRAM секреты, если это критично.
 * **FUSE-режим медленнее tmpfs** (контекстные переключения, копирование через
   CPU) и однопоточный: параллельные операции обслуживаются последовательно.
+* **Windows-бэкенд требует WinFsp.** Это сторонний драйвер, его нужно
+  установить отдельно с правами администратора. Windows-версия не использует
+  нативный `tmpfs` (в Windows его нет), поэтому RAM-диск обслуживается в
+  пользовательском режиме и медленнее Linux `tmpfs`.
+* **Windows: только буква диска или пустой каталог.** Смонтировать поверх
+  непустого каталога можно только с `--force`, содержимое будет скрыто.
+  `--detach` в Windows недоступен: процесс должен работать.
 * **Права POSIX** проверяются ядром (`default_permissions`), но поддерживаются
   только базовые операции: файлы, каталоги, чтение/запись, `truncate`, `rename`,
   `chmod`, `chown`, время. Символические и жёсткие ссылки, xattr, `fallocate`,
   блокировки файлов не поддерживаются.
 * **Нет шифрования и журналирования.** Это быстрый временный накопитель, а не
   ФС для критичных данных.
-* **FUSE-диск живёт, пока жив процесс.** Для VRAM и для RAM без root нельзя
-  смонтировать и выйти. `--detach` доступен только для `tmpfs`.
-* **Один экземпляр на каталог.** Повторное монтирование в занятый каталог
-  запрещено; проверка идёт по `/proc/self/mounts`.
+* **FUSE/WinFsp-диск живёт, пока жив процесс.** Для VRAM и для RAM без root
+  нельзя смонтировать и выйти. `--detach` доступен только для Linux `tmpfs`.
+* **Один экземпляр на каталог/букву.** Повторное монтирование в занятый
+  каталог или на занятую букву запрещено.
 
 ## Диагностика и типичные проблемы
 
@@ -259,6 +337,13 @@ ramusb doctor
   выберите `--backend fuse`.
 * `VRAM не обнаружена` — нет `nvidia-smi`/`rocm-smi`, CUDA и OpenCL GPU.
   Проверьте драйвер; `ramusb doctor` покажет, что именно найдено.
+* Windows: `WinFsp не установлен или не найден` — установите WinFsp с
+  https://winfsp.dev/ и перезапустите терминал. `ramusb.exe doctor` покажет
+  путь к DLL или причину ошибки.
+* Windows: `диск R: уже используется` — укажите другую букву или не задавайте
+  `-p`, чтобы ramusb выбрал свободную.
+* Windows: `pyinstaller`/`pip` не ставит `winfspy` — используйте Python 3.11
+  или готовый `ramusb.exe` из Actions.
 * `не удалось выделить ... в VRAM` — другой процесс занял память. Уменьшите
   размер, закройте GPU-приложения или используйте `--lazy`.
 * `Transport endpoint is not connected` — процесс FUSE завершился аварийно.
@@ -294,15 +379,37 @@ ruff format --check ramusb tests
 * `test_fuse_server.py`, `test_fuse_integration.py`, `test_fuse_vram.py` —
   реальное монтирование, файловый ввод-вывод, `SIGINT`, VRAM-путь с
   фиктивным аллокатором;
-* `test_cli.py`, `test_tui.py`, `test_mounts.py` — CLI, мастер, `/proc`.
+* `test_cli.py`, `test_tui.py`, `test_mounts.py` — CLI, мастер, `/proc`;
+* `test_windows_paths.py` — пути WinFsp и FILETIME (работает везде);
+* `test_windows_winfsp.py` — реальное монтирование буквы диска в Windows
+  (пропускается без WinFsp).
 
 FUSE-тесты автоматически пропускаются, если в системе нет `/dev/fuse` или
-`fusermount3`. Тест `tmpfs` запускается только под root:
+`fusermount3`, а Windows-тесты — без WinFsp. Тест `tmpfs` запускается только
+под root:
 
 ```bash
 sudo env RAMUSB_TEST_TMPFS=1 .venv/bin/python -m pytest \
     tests/test_fuse_integration.py::test_tmpfs_backend
 ```
+
+Windows-тесты и сборка `.exe` выполняются в GitHub Actions:
+
+```powershell
+pip install -e ".[dev,windows]"
+pytest -q
+```
+
+Workflow `.github/workflows/build.yml`:
+
+* `test-linux` — тесты и `ruff`;
+* `test-windows` — установка WinFsp через Chocolatey, тесты и `doctor`;
+* `build-windows` — `ramusb.exe` через PyInstaller + zip-архив;
+* `build-python` — wheel и sdist;
+* `release` — при теге `v*` загружает артефакты в GitHub Release.
+
+Скачать сборку: вкладка **Actions → build → последний запуск → Artifacts**.
+
 
 ### Структура проекта
 
@@ -318,7 +425,11 @@ ramusb/
 ├── devices/         интерфейс блочного устройства, RAM-устройство
 ├── vram/            CUDA/OpenCL через ctypes, VRAM-устройство
 ├── fuse/            протокол ядра и однопоточный FUSE-сервер
-└── backends/        tmpfs
+├── backends/        tmpfs
+├── windows/         WinFsp-бэкенд, адаптер Volume → WinFsp
+└── compat.py        платформенные пути, буквы дисков, geteuid
+packaging/           точка входа для PyInstaller
+.github/workflows/   CI: тесты Linux/Windows, exe, wheel, релиз
 tests/               юнит- и интеграционные тесты
 ```
 

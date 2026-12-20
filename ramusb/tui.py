@@ -5,11 +5,18 @@ from __future__ import annotations
 import os
 from typing import Callable, List, Optional
 
-from .backends.tmpfs import autodetect_backend, describe_backend
+from .compat import (
+    IS_WINDOWS,
+    backend_label,
+    geteuid,
+    normalize_mountpoint,
+    ram_backend_choices,
+    vram_backend,
+)
 from .detect import Pool, describe_available, detect_all
 from .devices.base import BLOCK_SIZE
 from .errors import RamusbError, SizeError
-from .session import MountSpec, default_mountpoint
+from .session import MountSpec, default_mountpoint, select_ram_backend
 from .sizing import compute_reserve, default_size, format_size, plan_size
 
 InputFn = Callable[[str], str]
@@ -119,22 +126,28 @@ def run_wizard(
             output_fn("Ошибка: %s" % exc)
 
     default_path = default_mountpoint(pool.kind)
-    path = _ask("Каталог для монтирования", default_path, input_fn)
-    path = os.path.abspath(os.path.expanduser(path))
+    path = _ask(
+        "Точка монтирования (каталог или буква диска R:)"
+        if IS_WINDOWS
+        else "Каталог для монтирования",
+        default_path,
+        input_fn,
+    )
+    path = normalize_mountpoint(path)
 
-    backend = "fuse"
+    backend = vram_backend()
     provider = "auto"
     lazy = False
     if pool.kind == "ram":
         backend = _ask_choice(
             "Бэкенд",
-            ["auto", "tmpfs", "fuse"],
+            ram_backend_choices(),
             "auto",
             input_fn,
             output_fn,
         )
-        backend = autodetect_backend(backend)
-        if backend == "tmpfs" and os.geteuid() != 0:
+        backend = select_ram_backend(backend)
+        if backend == "tmpfs" and geteuid() != 0:
             output_fn(
                 "Внимание: tmpfs требует root — запустите sudo ramusb ... "
                 "или выберите fuse."
@@ -148,10 +161,10 @@ def run_wizard(
     output_fn("  размер:      %s" % format_size(size))
     output_fn("  каталог:     %s" % path)
     if pool.kind == "ram":
-        output_fn("  бэкенд:      %s" % describe_backend(backend))
+        output_fn("  бэкенд:      %s" % backend_label(backend))
     else:
-        output_fn("  провайдер:   %s через FUSE" % provider)
-    if os.path.exists(path):
+        output_fn("  провайдер:   %s через %s" % (provider, vram_backend()))
+    if not IS_WINDOWS and os.path.exists(path):
         try:
             existing = os.listdir(path)
         except OSError:

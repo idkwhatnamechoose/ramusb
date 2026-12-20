@@ -10,6 +10,8 @@ from __future__ import annotations
 import ctypes
 import ctypes.util
 import glob
+import os
+import sys
 from typing import List, Optional
 
 from ..errors import BackendError
@@ -25,21 +27,48 @@ def _candidate_libraries() -> List[str]:
     found = ctypes.util.find_library("cudart")
     if found:
         candidates.append(found)
-    for pattern in (
-        "/usr/local/cuda*/lib64/libcudart.so*",
-        "/usr/local/cuda*/lib/libcudart.so*",
-        "/usr/lib/x86_64-linux-gnu/libcudart.so*",
-        "/usr/lib/aarch64-linux-gnu/libcudart.so*",
-    ):
-        candidates.extend(sorted(glob.glob(pattern)))
-    candidates.extend(
-        [
-            "libcudart.so",
-            "libcudart.so.12",
-            "libcudart.so.11.0",
-            "libcudart.so.11",
-        ]
-    )
+    if sys.platform == "win32":
+        roots = []
+        for env_name in ("CUDA_PATH", "CUDA_HOME"):
+            value = os.environ.get(env_name)
+            if value:
+                roots.append(os.path.join(value, "bin"))
+        roots.append(r"C:\Program Files\NVIDIA GPU Computing Toolkit\CUDA")
+        for root in roots:
+            if root.lower().endswith("\\cuda"):
+                candidates.extend(
+                    sorted(glob.glob(os.path.join(root, "v*", "bin", "cudart64_*.dll")))
+                )
+            else:
+                candidates.extend(
+                    sorted(glob.glob(os.path.join(root, "cudart64_*.dll")))
+                )
+        candidates.extend(
+            [
+                "cudart64_12.dll",
+                "cudart64_11.dll",
+                "cudart64_110.dll",
+                "cudart64_102.dll",
+                "cudart64_101.dll",
+                "cudart64_100.dll",
+            ]
+        )
+    else:
+        for pattern in (
+            "/usr/local/cuda*/lib64/libcudart.so*",
+            "/usr/local/cuda*/lib/libcudart.so*",
+            "/usr/lib/x86_64-linux-gnu/libcudart.so*",
+            "/usr/lib/aarch64-linux-gnu/libcudart.so*",
+        ):
+            candidates.extend(sorted(glob.glob(pattern)))
+        candidates.extend(
+            [
+                "libcudart.so",
+                "libcudart.so.12",
+                "libcudart.so.11.0",
+                "libcudart.so.11",
+            ]
+        )
     # Prefer plain versioned names, avoid duplicates while keeping order.
     seen = set()
     unique = []

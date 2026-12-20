@@ -8,11 +8,18 @@ import threading
 from dataclasses import dataclass
 from typing import Optional
 
-from .backends.tmpfs import autodetect_backend, mount_tmpfs
+from .compat import (
+    IS_WINDOWS,
+    backend_label,
+    default_mountpoint,
+    geteuid,
+    normalize_mountpoint,
+    ram_backend_choices,
+    vram_backend,
+)
 from .detect import Pool
 from .devices.base import BLOCK_SIZE
 from .errors import BackendError
-from .fuse.server import FuseServer, fuse_available
 from .mounts import (
     is_mounted,
     remove_mount_state,
@@ -23,14 +30,36 @@ from .sizing import format_size, plan_size
 from .volume import Volume
 from .vram import VramDevice, open_allocator
 
+if not IS_WINDOWS:
+    from .backends.tmpfs import mount_tmpfs
+    from .fuse.server import FuseServer, fuse_available
+
 MIN_VOLUME_SIZE = BLOCK_SIZE
 
 
-def default_mountpoint(kind: str) -> str:
-    name = "ramusb-ram" if kind == "ram" else "ramusb-vram"
-    if os.access("/mnt", os.W_OK):
-        return os.path.join("/mnt", name)
-    return os.path.join(os.path.expanduser("~"), name)
+def select_ram_backend(preferred: str = "auto") -> str:
+    """Validate and, for ``auto``, choose a RAM backend for this platform."""
+    preferred = (preferred or "auto").lower()
+    choices = ram_backend_choices()
+    if preferred not in choices:
+        raise BackendError(
+            "бэкенд %r недоступен на этой платформе (допустимо: %s)"
+            % (preferred, ", ".join(choices))
+        )
+    if preferred != "auto":
+        return preferred
+    if IS_WINDOWS:
+        return "winfsp"
+    return "tmpfs" if geteuid() == 0 else "fuse"
+
+
+def _new_winfsp_server(volume: Volume, path: str, *, kind: str, **kwargs):
+    from .windows import WinFspServer, winfsp_available
+
+    available, detail = winfsp_available()
+    if not available:
+        raise BackendError("WinFsp недоступен: " + detail)
+    return WinFspServer(volume, path, kind=kind, **kwargs)
 
 
 @dataclass
@@ -39,8 +68,8 @@ class MountSpec:
     pool: Pool
     size: int
     mountpoint: str
-    backend: str = "auto"  # ram only: auto | tmpfs | fuse
-    provider: str = "auto"  # vram only: auto | cuda | opencl
+    backend: str = "auto"
+    provider: str = "auto"
     lazy: bool = False
     allow_other: bool = False
     force: bool = False
@@ -71,7 +100,7 @@ class Session:
         path: str,
         size: int,
         backend: str,
-        server: Optional[FuseServer] = None,
+        server=None,
         volume: Optional[Volume] = None,
         detail: str = "",
     ) -> None:
@@ -90,14 +119,14 @@ class Session:
         parts = [
             "%s-накопитель: %s" % (label, self.path),
             "размер: %s" % format_size(self.size),
-            "бэкенд: %s" % ("tmpfs" if self.backend == "tmpfs" else "FUSE"),
+            "бэкенд: %s" % backend_label(self.backend),
         ]
         if self.detail:
             parts.append(self.detail)
         return "; ".join(parts)
 
     def run(self) -> None:
-        """Serve FUSE requests (or wait for Ctrl+C for tmpfs) until unmounted."""
+        """Serve the volume (or wait for Ctrl+C for a detached tmpfs) forever."""
         if self.detached:
             return
         if self.server is not None:
@@ -115,7 +144,10 @@ class Session:
             raise KeyboardInterrupt()
 
         previous = {}
-        for signum in (signal.SIGINT, signal.SIGTERM, signal.SIGHUP):
+        for name in ("SIGINT", "SIGTERM", "SIGHUP"):
+            signum = getattr(signal, name, None)
+            if signum is None:
+                continue
             try:
                 previous[signum] = signal.getsignal(signum)
                 signal.signal(signum, handler)
@@ -139,7 +171,10 @@ class Session:
         self._closed = True
         try:
             if self.server is not None:
-                self.server.unmount()
+                try:
+                    self.server.unmount()
+                except BackendError:
+                    pass
         finally:
             if self.volume is not None:
                 self.volume.close()
@@ -148,24 +183,49 @@ class Session:
                     unmount(self.path)
                 except BackendError:
                     pass
-            if not self.detached and not is_mounted(self.path):
-                remove_mount_state(self.path)
+            if not self.detached:
+                if IS_WINDOWS or not is_mounted(self.path):
+                    remove_mount_state(self.path)
 
 
-def open_ram(
-    pool: Pool,
+def _open_windows_ram(
     size: int,
-    mountpoint: str,
-    backend: str = "auto",
+    path: str,
     *,
-    allow_other: bool = False,
-    force: bool = False,
-    detach: bool = False,
+    allow_other: bool,
+    force: bool,
 ) -> Session:
-    backend = autodetect_backend(backend)
-    path = os.path.abspath(os.path.expanduser(mountpoint))
+    from .devices.memory import MemoryDevice
+
+    volume = Volume(MemoryDevice(size), uid=0, gid=0)
+    server = _new_winfsp_server(volume, path, kind="ram", force=force)
+    try:
+        server.start()
+    except Exception:
+        volume.close()
+        raise
+    save_mount_state(server.mountpoint, kind="ram", backend="winfsp", size=size)
+    return Session(
+        kind="ram",
+        path=server.mountpoint,
+        size=size,
+        backend="winfsp",
+        server=server,
+        volume=volume,
+    )
+
+
+def _open_linux_ram(
+    size: int,
+    path: str,
+    backend: str,
+    *,
+    allow_other: bool,
+    force: bool,
+    detach: bool,
+) -> Session:
     if backend == "tmpfs":
-        if os.geteuid() != 0:
+        if geteuid() != 0:
             raise BackendError(
                 "tmpfs требует root. Запустите команду через sudo или выберите "
                 "--backend fuse"
@@ -179,7 +239,7 @@ def open_ram(
     from .devices.memory import MemoryDevice
 
     device = MemoryDevice(size)
-    volume = Volume(device, uid=os.getuid(), gid=os.getgid())
+    volume = Volume(device, uid=geteuid(), gid=os.getgid())
     server = FuseServer(
         volume,
         path,
@@ -203,6 +263,36 @@ def open_ram(
     )
 
 
+def open_ram(
+    pool: Pool,
+    size: int,
+    mountpoint: str,
+    backend: str = "auto",
+    *,
+    allow_other: bool = False,
+    force: bool = False,
+    detach: bool = False,
+) -> Session:
+    backend = select_ram_backend(backend)
+    path = normalize_mountpoint(mountpoint)
+    if IS_WINDOWS:
+        if backend != "winfsp":
+            raise BackendError("в Windows RAM-накопитель работает только через WinFsp")
+        if detach:
+            raise BackendError(
+                "WinFsp-накопитель живёт, пока работает ramusb; --detach недоступен"
+            )
+        return _open_windows_ram(size, path, allow_other=allow_other, force=force)
+    return _open_linux_ram(
+        size,
+        path,
+        backend,
+        allow_other=allow_other,
+        force=force,
+        detach=detach,
+    )
+
+
 def open_vram(
     pool: Pool,
     size: int,
@@ -213,34 +303,47 @@ def open_vram(
     allow_other: bool = False,
     force: bool = False,
 ) -> Session:
-    available, detail = fuse_available()
-    if not available:
-        raise BackendError(
-            "VRAM-накопитель работает через FUSE, но FUSE недоступен: " + detail
-        )
+    path = normalize_mountpoint(mountpoint)
+    backend = vram_backend()
+    if IS_WINDOWS:
+        from .windows import winfsp_available
+
+        available, detail = winfsp_available()
+        if not available:
+            raise BackendError(
+                "VRAM-накопитель в Windows работает через WinFsp, но он недоступен: "
+                + detail
+            )
+    else:
+        available, detail = fuse_available()
+        if not available:
+            raise BackendError(
+                "VRAM-накопитель работает через FUSE, но FUSE недоступен: " + detail
+            )
+
     allocator = open_allocator(provider, pool.index)
     try:
         device = VramDevice(allocator, size, lazy=lazy)
     except Exception:
         allocator.close()
         raise
-    volume = Volume(device, uid=os.getuid(), gid=os.getgid())
-    server = FuseServer(
-        volume,
-        mountpoint,
-        fsname="ramusb-vram",
-        allow_other=allow_other,
-        force=force,
-    )
+    volume = Volume(device, uid=geteuid(), gid=os.getgid() if not IS_WINDOWS else 0)
+    if IS_WINDOWS:
+        server = _new_winfsp_server(volume, path, kind="vram", force=force)
+    else:
+        server = FuseServer(
+            volume,
+            path,
+            fsname="ramusb-vram",
+            allow_other=allow_other,
+            force=force,
+        )
     try:
         server.start()
     except Exception:
         volume.close()
         raise
-    detail = "%s, %s" % (
-        allocator.provider,
-        allocator.device_name,
-    )
+    detail = "%s, %s" % (allocator.provider, allocator.device_name)
     if lazy:
         detail += ", ленивое выделение"
     else:
@@ -248,7 +351,7 @@ def open_vram(
     save_mount_state(
         server.mountpoint,
         kind="vram",
-        backend="fuse",
+        backend=backend,
         size=size,
         provider=allocator.provider,
         device=allocator.device_name,
@@ -257,7 +360,7 @@ def open_vram(
         kind="vram",
         path=server.mountpoint,
         size=size,
-        backend="fuse",
+        backend=backend,
         server=server,
         volume=volume,
         detail=detail,
@@ -271,5 +374,6 @@ __all__ = [
     "default_mountpoint",
     "open_ram",
     "open_vram",
+    "select_ram_backend",
     "validate_size",
 ]

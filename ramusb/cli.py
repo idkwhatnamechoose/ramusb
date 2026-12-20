@@ -11,7 +11,14 @@ import sys
 from typing import List, Optional
 
 from . import __version__
-from .backends.tmpfs import autodetect_backend
+from .compat import (
+    IS_LINUX,
+    IS_WINDOWS,
+    default_mountpoint,
+    geteuid,
+    normalize_mountpoint,
+    vram_backend,
+)
 from .detect import (
     Pool,
     describe_available,
@@ -21,14 +28,13 @@ from .detect import (
     find_pool,
 )
 from .errors import BackendError, RamusbError, SizeError
-from .fuse.server import fuse_available
 from .mounts import RamusbMount, ramusb_mounts, unmount
 from .session import (
     MountSpec,
     Session,
-    default_mountpoint,
     open_ram,
     open_vram,
+    select_ram_backend,
     validate_size,
 )
 from .sizing import compute_reserve, format_size, parse_size
@@ -75,13 +81,18 @@ def build_parser() -> argparse.ArgumentParser:
         required=True,
         help="размер: 512M, 2G, 1.5GiB, 60%% от доступного",
     )
-    p_mount.add_argument("--path", "-p", default=None, help="каталог монтирования")
+    p_mount.add_argument(
+        "--path",
+        "-p",
+        default=None,
+        help="каталог монтирования (Linux) или буква диска R: (Windows)",
+    )
     p_mount.add_argument(
         "--backend",
         "-b",
-        choices=("auto", "tmpfs", "fuse"),
+        choices=("auto", "tmpfs", "fuse", "winfsp"),
         default="auto",
-        help="для RAM: tmpfs (ядро, root) или FUSE (без root)",
+        help="для RAM: tmpfs/FUSE в Linux, WinFsp в Windows",
     )
     p_mount.add_argument(
         "--provider",
@@ -105,7 +116,7 @@ def build_parser() -> argparse.ArgumentParser:
     p_mount.add_argument(
         "--allow-other",
         action="store_true",
-        help="разрешить доступ другим пользователям (FUSE)",
+        help="разрешить доступ другим пользователям (только Linux/FUSE)",
     )
     p_mount.add_argument(
         "--force",
@@ -157,11 +168,9 @@ def _pool_reserve(pool: Pool, override: Optional[str]) -> int:
     return reserve
 
 
-def _check_linux() -> None:
-    if not sys.platform.startswith("linux"):
-        raise RamusbError(
-            "ramusb работает только в Linux: используются tmpfs, FUSE и /proc"
-        )
+def _check_platform() -> None:
+    if not (IS_LINUX or IS_WINDOWS):
+        raise RamusbError("ramusb поддерживает Linux и Windows")
 
 
 def _print_pool_table(pools: List[Pool]) -> None:
@@ -199,7 +208,7 @@ def _run_session(spec: MountSpec) -> int:
     else:
         if spec.detach:
             raise BackendError(
-                "VRAM-накопитель обслуживается процессом FUSE и не может "
+                "VRAM-накопитель обслуживается процессом ramusb и не может "
                 "работать в режиме --detach"
             )
         session = open_vram(
@@ -217,7 +226,7 @@ def _run_session(spec: MountSpec) -> int:
         if session.server is not None:
             session.close()
             raise BackendError(
-                "--detach возможен только для tmpfs: FUSE-накопитель живёт, "
+                "--detach возможен только для tmpfs: накопитель живёт, "
                 "пока работает процесс ramusb"
             )
         session.detached = True
@@ -237,7 +246,7 @@ def _run_session(spec: MountSpec) -> int:
 
 # -------------------------------------------------------------------- commands
 def cmd_list(args: argparse.Namespace) -> int:
-    _check_linux()
+    _check_platform()
     pools = detect_all()
     if args.json:
         payload = []
@@ -265,15 +274,15 @@ def cmd_list(args: argparse.Namespace) -> int:
 
 
 def cmd_mount(args: argparse.Namespace) -> int:
-    _check_linux()
+    _check_platform()
     if args.target == "ram":
         pool = detect_ram()
         if pool is None:
             raise RamusbError("не удалось определить доступную оперативную память")
         if args.lazy:
             raise RamusbError("--lazy относится только к VRAM")
-        backend = autodetect_backend(args.backend)
-        if backend == "tmpfs" and os.geteuid() != 0:
+        backend = select_ram_backend(args.backend)
+        if backend == "tmpfs" and geteuid() != 0:
             raise BackendError(
                 "tmpfs требует root: sudo ramusb mount ram --size %s"
                 " (или --backend fuse)" % args.size
@@ -284,19 +293,25 @@ def cmd_mount(args: argparse.Namespace) -> int:
             raise RamusbError(
                 "VRAM не обнаружена (нет nvidia-smi/rocm-smi, CUDA или OpenCL GPU)"
             )
+        if args.backend not in ("auto", vram_backend()):
+            raise BackendError(
+                "--backend относится только к RAM; VRAM всегда использует %s"
+                % vram_backend()
+            )
         index = args.gpu if args.gpu is not None else pools[0].index
         pool = find_pool(pools, "vram", index)
-        backend = "fuse"
+        backend = vram_backend()
 
     if args.detach and backend != "tmpfs":
-        raise BackendError(
-            "--detach возможен только для tmpfs (запустите через sudo или "
-            "укажите --backend tmpfs)"
-        )
+        raise BackendError("--detach возможен только для tmpfs в Linux")
+    if IS_WINDOWS and args.allow_other:
+        print("Примечание: --allow-other в Windows не нужен и игнорируется.")
 
     reserve = _pool_reserve(pool, args.reserve)
     size = validate_size(args.size, pool, reserve)
-    path = args.path or default_mountpoint(pool.kind)
+    path = (
+        normalize_mountpoint(args.path) if args.path else default_mountpoint(pool.kind)
+    )
 
     spec = MountSpec(
         kind=pool.kind,
@@ -315,7 +330,7 @@ def cmd_mount(args: argparse.Namespace) -> int:
 
 
 def cmd_wizard(args: argparse.Namespace) -> int:
-    _check_linux()
+    _check_platform()
     spec = run_wizard()
     if spec is None:
         return 0
@@ -323,9 +338,10 @@ def cmd_wizard(args: argparse.Namespace) -> int:
 
 
 def cmd_umount(args: argparse.Namespace) -> int:
-    _check_linux()
-    unmount(args.path, lazy=args.lazy)
-    print("Отмонтировано: %s" % os.path.abspath(os.path.expanduser(args.path)))
+    _check_platform()
+    path = normalize_mountpoint(args.path)
+    unmount(path, lazy=args.lazy)
+    print("Отмонтировано: %s" % path)
     return 0
 
 
@@ -340,7 +356,7 @@ def _mount_to_dict(mount: RamusbMount) -> dict:
 
 
 def cmd_status(args: argparse.Namespace) -> int:
-    _check_linux()
+    _check_platform()
     mounts = ramusb_mounts()
     if args.json:
         print(
@@ -359,35 +375,9 @@ def cmd_status(args: argparse.Namespace) -> int:
     return 0
 
 
-def cmd_doctor(args: argparse.Namespace) -> int:
-    print("ramusb %s" % __version__)
-    print("Python: %s" % sys.version.split()[0])
-    print("Платформа: %s" % sys.platform)
-
-    def report(ok: bool, title: str, detail: str = "") -> None:
-        print("  [%s] %-34s %s" % ("OK" if ok else "!!", title, detail))
-
-    report(sys.platform.startswith("linux"), "Linux (tmpfs/FUSE/proc)", sys.platform)
-    report(
-        os.path.exists("/dev/fuse"),
-        "/dev/fuse",
-        "есть" if os.path.exists("/dev/fuse") else "нет",
-    )
-    ok_fuse, fuse_info = fuse_available()
-    report(ok_fuse, "FUSE", fuse_info)
-    report(
-        os.geteuid() == 0,
-        "root (нужен для tmpfs)",
-        "да" if os.geteuid() == 0 else "нет — используйте fuse или sudo",
-    )
-
-    ram = detect_ram()
-    if ram:
-        report(True, "RAM", describe_available(ram))
-    else:
-        report(False, "RAM", "не удалось прочитать /proc/meminfo")
-
-    for tool in ("nvidia-smi", "rocm-smi"):
+def _doctor_gpu(report) -> None:
+    tools = ["nvidia-smi"] if IS_WINDOWS else ["nvidia-smi", "rocm-smi"]
+    for tool in tools:
         path = shutil.which(tool)
         report(bool(path), tool, path or "не найден")
 
@@ -427,14 +417,66 @@ def cmd_doctor(args: argparse.Namespace) -> int:
     except Exception as exc:
         report(False, "OpenCL", str(exc))
 
+
+def cmd_doctor(args: argparse.Namespace) -> int:
+    print("ramusb %s" % __version__)
+    print("Python: %s" % sys.version.split()[0])
+    print("Платформа: %s" % sys.platform)
+
+    def report(ok: bool, title: str, detail: str = "") -> None:
+        print("  [%s] %-34s %s" % ("OK" if ok else "!!", title, detail))
+
+    if IS_WINDOWS:
+        from .windows import winfsp_available
+
+        report(True, "Windows", "поддерживается")
+        ok_winfsp, winfsp_info = winfsp_available()
+        report(ok_winfsp, "WinFsp (драйвер и DLL)", winfsp_info)
+        ram = detect_ram()
+        report(
+            bool(ram),
+            "RAM",
+            describe_available(ram) if ram else "GlobalMemoryStatusEx недоступен",
+        )
+    else:
+        from .fuse.server import fuse_available
+
+        report(IS_LINUX, "Linux (tmpfs/FUSE/proc)", sys.platform)
+        report(
+            os.path.exists("/dev/fuse"),
+            "/dev/fuse",
+            "есть" if os.path.exists("/dev/fuse") else "нет",
+        )
+        ok_fuse, fuse_info = fuse_available()
+        report(ok_fuse, "FUSE", fuse_info)
+        report(
+            geteuid() == 0,
+            "root (нужен для tmpfs)",
+            "да" if geteuid() == 0 else "нет — используйте fuse или sudo",
+        )
+        ram = detect_ram()
+        report(
+            bool(ram),
+            "RAM",
+            describe_available(ram) if ram else "не удалось прочитать /proc/meminfo",
+        )
+
+    _doctor_gpu(report)
+
     mounts = ramusb_mounts()
     print("Активные накопители: %d" % len(mounts))
     for mount in mounts:
         print("  %s (%s, %s)" % (mount.path, mount.kind, mount.backend))
-    print(
-        "\nПодсказка: без root RAM-диск монтируется через FUSE; с sudo — "
-        "через tmpfs (быстрее)."
-    )
+    if IS_WINDOWS:
+        print(
+            "\nПодсказка: для работы нужен установленный WinFsp "
+            "(https://winfsp.dev/); буква диска выбирается автоматически."
+        )
+    else:
+        print(
+            "\nПодсказка: без root RAM-диск монтируется через FUSE; с sudo — "
+            "через tmpfs (быстрее)."
+        )
     return 0
 
 

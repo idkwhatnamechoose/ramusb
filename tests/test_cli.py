@@ -1,5 +1,6 @@
 import json
 import os
+import sys
 
 import pytest
 
@@ -42,7 +43,10 @@ def test_umount_not_mounted(capsys):
     assert "Ошибка" in capsys.readouterr().err
 
 
-@pytest.mark.skipif(os.geteuid() == 0, reason="root may mount tmpfs")
+@pytest.mark.skipif(
+    sys.platform == "win32" or getattr(os, "geteuid", lambda: 0)() == 0,
+    reason="tmpfs only works as non-root Linux",
+)
 def test_tmpfs_requires_root(capsys):
     code = main(["mount", "ram", "-s", "1M", "--backend", "tmpfs"])
     assert code == 3
@@ -50,13 +54,13 @@ def test_tmpfs_requires_root(capsys):
 
 
 def test_size_too_large(capsys):
-    code = main(["mount", "ram", "-s", "9999T", "--backend", "fuse"])
+    code = main(["mount", "ram", "-s", "9999T"])
     assert code == 2
     assert "доступно" in capsys.readouterr().err
 
 
 def test_invalid_size(capsys):
-    code = main(["mount", "ram", "-s", "12X", "--backend", "fuse"])
+    code = main(["mount", "ram", "-s", "12X"])
     assert code == 2
     assert "Ошибка" in capsys.readouterr().err
 
@@ -76,5 +80,5 @@ def test_version(capsys):
 def test_doctor(capsys):
     assert main(["doctor"]) == 0
     out = capsys.readouterr().out
-    assert "FUSE" in out
+    assert ("WinFsp" if sys.platform == "win32" else "FUSE") in out
     assert "RAM" in out

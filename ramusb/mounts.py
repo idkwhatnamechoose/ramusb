@@ -12,6 +12,7 @@ import time
 from dataclasses import dataclass
 from typing import List, Optional
 
+from .compat import IS_WINDOWS, geteuid, is_drive_mount, normalize_mountpoint
 from .errors import BackendError
 
 MARKER_NAME = ".ramusb.json"
@@ -23,7 +24,7 @@ def _state_dir() -> str:
     runtime = os.environ.get("XDG_RUNTIME_DIR")
     if runtime:
         candidates.append(os.path.join(runtime, "ramusb"))
-    candidates.append(os.path.join(tempfile.gettempdir(), "ramusb-%d" % os.getuid()))
+    candidates.append(os.path.join(tempfile.gettempdir(), "ramusb-%d" % geteuid()))
     errors = []
     for base in candidates:
         try:
@@ -39,8 +40,36 @@ def _state_path(mountpoint: str) -> str:
     return os.path.join(_state_dir(), digest + ".json")
 
 
+def _stop_path(mountpoint: str) -> str:
+    return _state_path(mountpoint) + ".stop"
+
+
+def request_stop(mountpoint: str) -> None:
+    """Ask a serving ramusb process to unmount gracefully (Windows)."""
+    try:
+        with open(_stop_path(mountpoint), "w", encoding="utf-8") as handle:
+            handle.write(str(os.getpid()))
+    except OSError:
+        pass
+
+
+def stop_requested(mountpoint: str) -> bool:
+    try:
+        return os.path.exists(_stop_path(mountpoint))
+    except OSError:
+        return False
+
+
+def clear_stop(mountpoint: str) -> None:
+    try:
+        os.unlink(_stop_path(mountpoint))
+    except OSError:
+        pass
+
+
 def save_mount_state(mountpoint: str, **data) -> None:
     """Remember metadata about a mount so ``ramusb status`` can show it."""
+    clear_stop(mountpoint)
     payload = {
         "tool": "ramusb",
         "version": STATE_VERSION,
@@ -67,10 +96,137 @@ def save_mount_state(mountpoint: str, **data) -> None:
 
 
 def remove_mount_state(mountpoint: str) -> None:
+    clear_stop(mountpoint)
     try:
         os.unlink(_state_path(mountpoint))
     except OSError:
         pass
+
+
+def _pid_alive(pid) -> bool:
+    try:
+        pid = int(pid)
+    except (TypeError, ValueError):
+        return False
+    if pid <= 0:
+        return False
+    if IS_WINDOWS:
+        import ctypes
+        from ctypes import wintypes
+
+        kernel32 = ctypes.windll.kernel32
+        kernel32.OpenProcess.argtypes = [
+            wintypes.DWORD,
+            wintypes.BOOL,
+            wintypes.DWORD,
+        ]
+        kernel32.OpenProcess.restype = wintypes.HANDLE
+        kernel32.WaitForSingleObject.argtypes = [wintypes.HANDLE, wintypes.DWORD]
+        kernel32.WaitForSingleObject.restype = wintypes.DWORD
+        kernel32.CloseHandle.argtypes = [wintypes.HANDLE]
+        process = kernel32.OpenProcess(0x1000, False, pid)  # SYNCHRONIZE
+        if not process:
+            return False
+        try:
+            return kernel32.WaitForSingleObject(process, 0) == 0x102  # WAIT_TIMEOUT
+        finally:
+            kernel32.CloseHandle(process)
+    try:
+        os.kill(pid, 0)
+    except OSError:
+        return False
+    return True
+
+
+def _windows_dir_is_mount(path: str) -> bool:
+    import ctypes
+
+    kernel32 = ctypes.windll.kernel32
+    kernel32.GetFileAttributesW.argtypes = [ctypes.c_wchar_p]
+    kernel32.GetFileAttributesW.restype = ctypes.c_uint
+    attributes = int(kernel32.GetFileAttributesW(path))
+    if attributes == 0xFFFFFFFF:
+        return False
+    return bool(attributes & 0x400)  # FILE_ATTRIBUTE_REPARSE_POINT
+
+
+def _windows_mount_alive(mountpoint: str, state=None) -> bool:
+    path = (mountpoint or "").strip()
+    if not path:
+        return False
+    if is_drive_mount(path):
+        import ctypes
+
+        kernel32 = ctypes.windll.kernel32
+        kernel32.GetDriveTypeW.argtypes = [ctypes.c_wchar_p]
+        kernel32.GetDriveTypeW.restype = ctypes.c_uint
+        drive = path.rstrip("\\/") + "\\"
+        if kernel32.GetDriveTypeW(drive) == 0:
+            return False
+    elif not os.path.isdir(path):
+        return False
+    elif state is None and not _windows_dir_is_mount(path):
+        return False
+    if state is not None and "pid" in state and not _pid_alive(state.get("pid")):
+        return False
+    return True
+
+
+def _mount_alive(mountpoint: str, state=None) -> bool:
+    if IS_WINDOWS:
+        return _windows_mount_alive(mountpoint, state)
+    return is_mounted(mountpoint)
+
+
+def _state_for_path(states: dict, path: str) -> Optional[str]:
+    target = normalize_mountpoint(path)
+    if target in states:
+        return target
+    for known in states:
+        if os.path.normcase(known) == os.path.normcase(target):
+            return known
+    return None
+
+
+def _unmount_windows(path: str, lazy: bool = False) -> None:
+    target = normalize_mountpoint(path)
+    states = load_mount_states()
+    key = _state_for_path(states, target)
+    if key is None:
+        if not _windows_mount_alive(target):
+            raise BackendError("%s не является точкой монтирования" % target)
+        raise BackendError(
+            "%s смонтирован не программой ramusb; остановите обслуживающий процесс "
+            "вручную" % target
+        )
+    state = states[key]
+    request_stop(key)
+    deadline = time.time() + 10
+    while time.time() < deadline:
+        states = load_mount_states()
+        if key not in states:
+            remove_mount_state(key)
+            return
+        time.sleep(0.1)
+    pid = state.get("pid")
+    if pid and _pid_alive(pid):
+        subprocess.run(
+            ["taskkill", "/PID", str(pid), "/F"],
+            stdout=subprocess.PIPE,
+            stderr=subprocess.PIPE,
+        )
+    deadline = time.time() + 5
+    while time.time() < deadline:
+        if not _windows_mount_alive(key, state):
+            remove_mount_state(key)
+            return
+        time.sleep(0.1)
+    remove_mount_state(key)
+    if _windows_mount_alive(key, state):
+        raise BackendError(
+            "не удалось отмонтировать %s: процесс %s не завершился"
+            % (key, state.get("pid"))
+        )
 
 
 def load_mount_states() -> dict:
@@ -94,9 +250,11 @@ def load_mount_states() -> dict:
         if not isinstance(data, dict) or data.get("tool") != "ramusb":
             continue
         mountpoint = data.get("path")
-        if not isinstance(mountpoint, str) or not os.path.isabs(mountpoint):
+        if not isinstance(mountpoint, str) or not (
+            os.path.isabs(mountpoint) or is_drive_mount(mountpoint)
+        ):
             continue
-        if not is_mounted(mountpoint):
+        if not _mount_alive(mountpoint, data):
             try:
                 os.unlink(path)
             except OSError:
@@ -131,6 +289,8 @@ def _normalize(path: str) -> str:
 
 def mount_entries() -> List[MountEntry]:
     """Parse /proc/self/mounts without touching the mounted filesystems."""
+    if IS_WINDOWS:
+        return []
     entries: List[MountEntry] = []
     try:
         with open(
@@ -167,6 +327,8 @@ def is_mounted(path: str) -> bool:
     path, which blocks on a FUSE mount whose server is not answering (during
     mount setup or after it exited).
     """
+    if IS_WINDOWS:
+        return _windows_mount_alive(path)
     return find_mount(path) is not None
 
 
@@ -181,6 +343,9 @@ def _fusermount() -> Optional[str]:
 
 def unmount(path: str, lazy: bool = False) -> None:
     """Unmount a ramusb (or any) filesystem with helpful error messages."""
+    if IS_WINDOWS:
+        _unmount_windows(path, lazy)
+        return
     entry = find_mount(path)
     if entry is None:
         raise BackendError("%s не является точкой монтирования" % _normalize(path))
@@ -218,7 +383,7 @@ def unmount(path: str, lazy: bool = False) -> None:
         or "umount: код %d" % result.returncode
     )
     hint = ""
-    if os.geteuid() != 0:
+    if geteuid() != 0:
         hint = " (для tmpfs может понадобиться sudo)"
     raise BackendError(
         "не удалось отмонтировать %s: %s%s" % (target, "; ".join(errors), hint)
@@ -247,6 +412,19 @@ def ramusb_mounts() -> List[RamusbMount]:
     """List ramusb filesystems that are currently mounted."""
     result: List[RamusbMount] = []
     states = load_mount_states()
+    if IS_WINDOWS:
+        for path, state in states.items():
+            result.append(
+                RamusbMount(
+                    path=path,
+                    kind=str(state.get("kind", "ram")),
+                    backend=str(state.get("backend", "winfsp")),
+                    size=state.get("size"),
+                    source="winfsp",
+                )
+            )
+        result.sort(key=lambda item: item.path)
+        return result
     for entry in mount_entries():
         if entry.fstype.startswith("fuse.ramusb") or (
             entry.fstype == "fuse" and entry.source.startswith("ramusb")

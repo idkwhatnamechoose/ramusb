@@ -1,5 +1,9 @@
+import sys
+
 from ramusb.detect import Pool
 from ramusb.tui import run_wizard
+
+BACKEND = "winfsp" if sys.platform == "win32" else "fuse"
 
 
 def _inputs(values):
@@ -22,14 +26,14 @@ def test_wizard_ram(monkeypatch, tmp_path):
     output = []
     path = str(tmp_path / "disk")
     spec = run_wizard(
-        input_fn=_inputs(["1", "256M", path, "fuse", "y"]),
+        input_fn=_inputs(["1", "256M", path, BACKEND, "y"]),
         output_fn=output.append,
     )
     assert spec is not None
     assert spec.kind == "ram"
     assert spec.size == 256 * 1024**2
     assert spec.mountpoint == path
-    assert spec.backend == "fuse"
+    assert spec.backend == BACKEND
     assert any("Доступная память" in line for line in output)
 
 
@@ -55,7 +59,7 @@ def test_wizard_cancel(monkeypatch, tmp_path):
         lambda: [Pool("ram", 0, "RAM", 1024**3, 1024**3, "test")],
     )
     spec = run_wizard(
-        input_fn=_inputs(["1", "64M", str(tmp_path / "d"), "fuse", "n"]),
+        input_fn=_inputs(["1", "64M", str(tmp_path / "d"), BACKEND, "n"]),
         output_fn=lambda line: None,
     )
     assert spec is None
@@ -87,7 +91,7 @@ def test_wizard_invalid_choice(monkeypatch, tmp_path):
     )
     output = []
     spec = run_wizard(
-        input_fn=_inputs(["9", "1", "32M", str(tmp_path / "d"), "fuse", "y"]),
+        input_fn=_inputs(["9", "1", "32M", str(tmp_path / "d"), BACKEND, "y"]),
         output_fn=output.append,
     )
     assert spec is not None

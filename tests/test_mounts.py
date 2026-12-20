@@ -1,6 +1,13 @@
 import os
+import sys
+
+import pytest
 
 from ramusb.mounts import find_mount, is_mounted, mount_entries, ramusb_mounts
+
+pytestmark = pytest.mark.skipif(
+    sys.platform == "win32", reason="Linux mount table tests"
+)
 
 
 def test_mount_entries_contains_root():

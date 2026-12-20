@@ -5,7 +5,7 @@ build-backend = "setuptools.build_meta"
 [project]
 name = "ramusb"
 version = "0.1.0"
-description = "RAM and VRAM as a storage volume on Linux, with a manually chosen size"
+description = "RAM and VRAM as a storage volume on Linux and Windows, with a manually chosen size"
 readme = "README.md"
 requires-python = ">=3.9"
 license = { text = "MIT" }
@@ -17,6 +17,7 @@ classifiers = [
     "Intended Audience :: End Users/Desktop",
     "License :: OSI Approved :: MIT License",
     "Operating System :: POSIX :: Linux",
+    "Operating System :: Microsoft :: Windows",
     "Programming Language :: Python :: 3",
     "Topic :: System :: Filesystems",
     "Topic :: System :: Hardware",
@@ -27,6 +28,11 @@ ramusb = "ramusb.cli:main"
 
 [project.optional-dependencies]
 dev = ["pytest>=7", "ruff>=0.6"]
+windows = ["winfspy>=0.8.4; sys_platform == 'win32'"]
+
+[project.urls]
+Homepage = "https://github.com/idkwhatnamechoose/ramusb"
+Issues = "https://github.com/idkwhatnamechoose/ramusb/issues"
 
 [tool.setuptools.packages.find]
 include = ["ramusb*"]

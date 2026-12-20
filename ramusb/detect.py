@@ -2,10 +2,12 @@
 
 from __future__ import annotations
 
+import ctypes
 import json
 import os
 import shutil
 import subprocess
+import sys
 from dataclasses import dataclass, field
 from typing import Callable, Dict, List, Optional, Sequence
 
@@ -63,18 +65,50 @@ def _read_int(path: str) -> Optional[int]:
         return None
 
 
+def _nvidia_smi_path() -> Optional[str]:
+    found = shutil.which("nvidia-smi")
+    if found:
+        return found
+    if sys.platform == "win32":
+        candidates = [
+            os.path.join(
+                os.environ.get("ProgramFiles", r"C:\Program Files"),
+                "NVIDIA Corporation",
+                "NVSMI",
+                "nvidia-smi.exe",
+            ),
+            os.path.join(
+                os.environ.get("SystemRoot", r"C:\Windows"),
+                "System32",
+                "nvidia-smi.exe",
+            ),
+        ]
+        for candidate in candidates:
+            if os.path.isfile(candidate):
+                return candidate
+    return None
+
+
 def default_runner(command: Sequence[str], timeout: float = 5.0) -> Optional[str]:
     """Run a diagnostic command and return stdout, or ``None`` if unavailable."""
     if not command:
         return None
-    if shutil.which(command[0]) is None:
+    executable = command[0]
+    if executable.lower() in ("nvidia-smi", "nvidia-smi.exe"):
+        executable = _nvidia_smi_path() or executable
+    if shutil.which(executable) is None and not os.path.isfile(executable):
         return None
+    run_command = [executable] + list(command[1:])
+    kwargs = {}
+    if sys.platform == "win32":
+        kwargs["creationflags"] = getattr(subprocess, "CREATE_NO_WINDOW", 0)
     try:
         result = subprocess.run(
-            list(command),
+            run_command,
             stdout=subprocess.PIPE,
             stderr=subprocess.DEVNULL,
             timeout=timeout,
+            **kwargs,
         )
     except (OSError, subprocess.SubprocessError):
         return None
@@ -146,12 +180,49 @@ def cgroup_memory_limits(
     return None, None
 
 
+class _MemoryStatusEx(ctypes.Structure):
+    _fields_ = [
+        ("dwLength", ctypes.c_ulong),
+        ("dwMemoryLoad", ctypes.c_ulong),
+        ("ullTotalPhys", ctypes.c_ulonglong),
+        ("ullAvailPhys", ctypes.c_ulonglong),
+        ("ullTotalPageFile", ctypes.c_ulonglong),
+        ("ullAvailPageFile", ctypes.c_ulonglong),
+        ("ullTotalVirtual", ctypes.c_ulonglong),
+        ("ullAvailVirtual", ctypes.c_ulonglong),
+        ("ullAvailExtendedVirtual", ctypes.c_ulonglong),
+    ]
+
+
+def _windows_ram() -> Optional[Pool]:
+    status = _MemoryStatusEx()
+    status.dwLength = ctypes.sizeof(_MemoryStatusEx)
+    if not ctypes.windll.kernel32.GlobalMemoryStatusEx(ctypes.byref(status)):
+        return None
+    total = int(status.ullTotalPhys)
+    available = int(status.ullAvailPhys)
+    if total <= 0 and available <= 0:
+        return None
+    return Pool(
+        kind="ram",
+        index=0,
+        name="RAM",
+        total=total or None,
+        available=available or None,
+        source="GlobalMemoryStatusEx",
+    )
+
+
 def detect_ram(
-    meminfo_path: str = "/proc/meminfo",
+    meminfo_path: Optional[str] = None,
     cgroup_root: str = "/sys/fs/cgroup",
     proc_cgroup_path: str = "/proc/self/cgroup",
 ) -> Optional[Pool]:
     """Detect usable system RAM (honouring cgroup limits in containers)."""
+    if meminfo_path is None:
+        if sys.platform == "win32":
+            return _windows_ram()
+        meminfo_path = "/proc/meminfo"
     text = _read_text(meminfo_path)
     if text is None:
         return None

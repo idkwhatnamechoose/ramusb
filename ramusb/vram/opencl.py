@@ -10,6 +10,7 @@ from __future__ import annotations
 import ctypes
 import ctypes.util
 import glob
+import sys
 from dataclasses import dataclass
 from typing import List, Optional
 
@@ -88,14 +89,17 @@ def _candidate_libraries() -> List[str]:
     found = ctypes.util.find_library("OpenCL")
     if found:
         candidates.append(found)
-    for pattern in (
-        "/usr/lib/x86_64-linux-gnu/libOpenCL.so*",
-        "/usr/lib/aarch64-linux-gnu/libOpenCL.so*",
-        "/usr/local/cuda*/lib64/libOpenCL.so*",
-        "/opt/rocm*/lib/libOpenCL.so*",
-    ):
-        candidates.extend(sorted(glob.glob(pattern)))
-    candidates.extend(["libOpenCL.so.1", "libOpenCL.so"])
+    if sys.platform == "win32":
+        candidates.extend(["OpenCL.dll", "opencl.dll"])
+    else:
+        for pattern in (
+            "/usr/lib/x86_64-linux-gnu/libOpenCL.so*",
+            "/usr/lib/aarch64-linux-gnu/libOpenCL.so*",
+            "/usr/local/cuda*/lib64/libOpenCL.so*",
+            "/opt/rocm*/lib/libOpenCL.so*",
+        ):
+            candidates.extend(sorted(glob.glob(pattern)))
+        candidates.extend(["libOpenCL.so.1", "libOpenCL.so"])
     seen = set()
     unique = []
     for item in candidates:

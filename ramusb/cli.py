@@ -146,6 +146,27 @@ def build_parser() -> argparse.ArgumentParser:
 
 
 # --------------------------------------------------------------------- helpers
+def _configure_stdio() -> None:
+    """Make Russian output safe on Windows consoles and redirected pipes."""
+    if IS_WINDOWS:
+        try:
+            import ctypes
+
+            kernel32 = ctypes.windll.kernel32
+            kernel32.SetConsoleOutputCP(65001)
+            kernel32.SetConsoleCP(65001)
+        except Exception:  # pragma: no cover - unusual console setup
+            pass
+    for stream in (sys.stdout, sys.stderr):
+        reconfigure = getattr(stream, "reconfigure", None)
+        if reconfigure is None:
+            continue
+        try:
+            reconfigure(encoding="utf-8", errors="replace")
+        except (ValueError, OSError):  # pragma: no cover - captured streams
+            pass
+
+
 def _configure_logging(verbose: int) -> None:
     level = logging.DEBUG if verbose else logging.WARNING
     logging.basicConfig(
@@ -481,6 +502,7 @@ def cmd_doctor(args: argparse.Namespace) -> int:
 
 
 def main(argv: Optional[List[str]] = None) -> int:
+    _configure_stdio()
     parser = build_parser()
     args = parser.parse_args(argv)
     _configure_logging(getattr(args, "verbose", 0))

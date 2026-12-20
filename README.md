@@ -36,6 +36,8 @@ RAM-накопитель: /mnt/ramusb-ram; размер: 5.58 GiB; бэкенд:
 
 ## Графический интерфейс
 
+[Скриншот окна](https://github.com/idkwhatnamechoose/ramusb/releases/latest/download/gui-screenshot.png)
+
 В Windows запустите **`ramusb-gui.exe`** — откроется тёмное окно с карточками
 RAM/VRAM, ползунком размера, выбором буквы диска и списком активных
 накопителей. В Linux:

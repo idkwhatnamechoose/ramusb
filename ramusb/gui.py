@@ -354,8 +354,12 @@ class App:
     def _build_ui(self) -> None:
         self.root.title("ramusb — RAM/VRAM диск")
         self.root.configure(bg=BG)
-        self.root.geometry("1040x820")
-        self.root.minsize(920, 720)
+        screen_w = self.root.winfo_screenwidth()
+        screen_h = self.root.winfo_screenheight()
+        width = max(820, min(1040, screen_w - 60))
+        height = max(640, min(820, screen_h - 80))
+        self.root.geometry("%dx%d" % (width, height))
+        self.root.minsize(min(900, width), min(680, height))
         self.icon = _chip_image(32)
         try:
             self.root.iconphoto(True, self.icon)

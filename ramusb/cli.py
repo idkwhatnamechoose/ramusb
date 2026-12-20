@@ -16,6 +16,7 @@ from .compat import (
     IS_WINDOWS,
     default_mountpoint,
     geteuid,
+    is_elevated,
     normalize_mountpoint,
     vram_backend,
 )
@@ -59,6 +60,7 @@ def build_parser() -> argparse.ArgumentParser:
             "  sudo ramusb mount ram -s 4G   RAM-диск через tmpfs (быстрее)\n"
             "  ramusb mount vram -s 6G       VRAM видеокарты 0 через FUSE\n"
             "  ramusb status                 что сейчас смонтировано\n"
+            "  ramusb gui                    графический интерфейс\n"
             "  ramusb umount /mnt/ramusb-ram\n"
         ),
     )
@@ -142,6 +144,7 @@ def build_parser() -> argparse.ArgumentParser:
 
     subparsers.add_parser("doctor", help="проверить окружение (FUSE, GPU, root)")
     subparsers.add_parser("wizard", help="интерактивный выбор памяти и размера")
+    subparsers.add_parser("gui", help="графический интерфейс")
     return parser
 
 
@@ -216,6 +219,13 @@ def _session_info(spec: MountSpec, session: Session) -> None:
 
 
 def _run_session(spec: MountSpec) -> int:
+    if IS_WINDOWS and is_elevated():
+        print(
+            "Внимание: ramusb запущен от администратора. Диск WinFsp будет "
+            "виден только программам с такими же правами; запустите ramusb "
+            "обычным пользователем.",
+            file=sys.stderr,
+        )
     if spec.kind == "ram":
         session = open_ram(
             spec.pool,
@@ -451,6 +461,16 @@ def cmd_doctor(args: argparse.Namespace) -> int:
         from .windows import winfsp_available
 
         report(True, "Windows", "поддерживается")
+        elevated = is_elevated()
+        report(
+            not elevated,
+            "Права администратора",
+            (
+                "нет — рекомендуется"
+                if not elevated
+                else "есть — диск может быть не виден обычному Проводнику"
+            ),
+        )
         ok_winfsp, winfsp_info = winfsp_available()
         report(ok_winfsp, "WinFsp (драйвер и DLL)", winfsp_info)
         ram = detect_ram()
@@ -519,6 +539,12 @@ def main(argv: Optional[List[str]] = None) -> int:
             return cmd_status(args)
         if args.command == "doctor":
             return cmd_doctor(args)
+        if args.command == "gui":
+            try:
+                from .gui import main as gui_main
+            except Exception as exc:
+                raise RamusbError("графический интерфейс недоступен: %s" % exc) from exc
+            return gui_main()
         parser.print_help()
         return 0
     except RamusbError as exc:

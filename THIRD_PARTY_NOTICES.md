@@ -43,3 +43,12 @@ SOFTWARE.
 The Windows executable is produced with PyInstaller. Its bootloader is
 distributed under GPLv2 with the PyInstaller exception; see
 https://pyinstaller.org/ for details.
+
+
+## Tcl/Tk
+
+The graphical Windows build (`ramusb-gui.exe`) bundles Tcl/Tk through Python's
+`tkinter` module. Tcl/Tk is distributed under a BSD-style license by the
+Regents of the University of California, Sun Microsystems, Inc., Scriptics
+Corporation and other contributors. The full license text is available at
+https://www.tcl.tk/software/tcltk/license.html and in the Python distribution.

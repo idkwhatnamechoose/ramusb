@@ -4,7 +4,7 @@ build-backend = "setuptools.build_meta"
 
 [project]
 name = "ramusb"
-version = "0.2.0"
+version = "0.3.0"
 description = "RAM and VRAM as a storage volume on Linux and Windows, with a manually chosen size"
 readme = "README.md"
 requires-python = ">=3.9"
@@ -14,6 +14,7 @@ keywords = ["ramdisk", "tmpfs", "vram", "gpu", "fuse", "storage"]
 classifiers = [
     "Development Status :: 3 - Alpha",
     "Environment :: Console",
+    "Environment :: X11 Applications",
     "Intended Audience :: End Users/Desktop",
     "License :: OSI Approved :: MIT License",
     "Operating System :: POSIX :: Linux",
@@ -25,6 +26,7 @@ classifiers = [
 
 [project.scripts]
 ramusb = "ramusb.cli:main"
+ramusb-gui = "ramusb.gui:main"
 
 [project.optional-dependencies]
 dev = ["pytest>=7", "ruff>=0.6"]

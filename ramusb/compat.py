@@ -18,6 +18,23 @@ def geteuid() -> int:
     return int(getter()) if getter is not None else 0
 
 
+def is_elevated() -> bool:
+    """Whether the current process has administrator/root privileges.
+
+    WinFsp creates drive letters in the caller's DOS device namespace, so a
+    volume mounted from an elevated process is invisible to normal Explorer
+    and cmd windows.  The GUI uses this to warn users before they mount.
+    """
+    if not IS_WINDOWS:
+        return geteuid() == 0
+    try:
+        import ctypes
+
+        return bool(ctypes.windll.shell32.IsUserAnAdmin())
+    except Exception:  # pragma: no cover - unusual Windows setup
+        return False
+
+
 def normalize_mountpoint(path: str) -> str:
     """Canonicalize a mountpoint without destroying Windows drive letters."""
     text = (path or "").strip()
@@ -88,6 +105,7 @@ __all__ = [
     "free_drive_letters",
     "geteuid",
     "is_drive_mount",
+    "is_elevated",
     "normalize_mountpoint",
     "ram_backend_choices",
     "vram_backend",

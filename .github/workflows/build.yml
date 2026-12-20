@@ -130,7 +130,7 @@ jobs:
           $doctor = & dist\ramusb.exe doctor 2>&1 | Out-String
           $doctorCode = $LASTEXITCODE
           Write-Output $doctor
-          if ($doctorCode -ne 0 -or $doctor -notmatch "WinFsp") {
+          if ($doctorCode -ne 0 -or $doctor -notmatch "\[OK\]\s+WinFsp") {
             $text = $doctor -replace "`r?`n", " | "
             if ($text.Length -gt 4000) { $text = $text.Substring($text.Length - 4000) }
             Write-Output "::error title=ramusb doctor::$text"

@@ -1,3 +1,5 @@
+[![build](https://github.com/idkwhatnamechoose/ramusb/actions/workflows/build.yml/badge.svg?branch=main)](https://github.com/idkwhatnamechoose/ramusb/actions/workflows/build.yml)
+
 # ramusb — RAM и VRAM как накопитель
 
 `ramusb` превращает оперативную память (**RAM**) или память видеокарты

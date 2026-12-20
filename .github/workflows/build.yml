@@ -106,9 +106,25 @@ jobs:
             --hidden-import winfspy.plumbing._bindings `
             packaging\windows_entry.py
       - name: Smoke test the executable
+        shell: pwsh
         run: |
-          dist\ramusb.exe --version
-          dist\ramusb.exe list --json
+          $version = & dist\ramusb.exe --version 2>&1 | Out-String
+          $versionCode = $LASTEXITCODE
+          Write-Output $version
+          if ($versionCode -ne 0) {
+            $text = $version -replace "`r?`n", " | "
+            Write-Output "::error title=ramusb --version::$text"
+            exit $versionCode
+          }
+          $list = & dist\ramusb.exe list --json 2>&1 | Out-String
+          $listCode = $LASTEXITCODE
+          Write-Output $list
+          if ($listCode -ne 0) {
+            $text = $list -replace "`r?`n", " | "
+            if ($text.Length -gt 4000) { $text = $text.Substring($text.Length - 4000) }
+            Write-Output "::error title=ramusb list::$text"
+            exit $listCode
+          }
       - name: Package artifact
         run: |
           Compress-Archive -Path dist\ramusb.exe, README.md, THIRD_PARTY_NOTICES.md -DestinationPath dist\ramusb-windows-x64.zip -Force

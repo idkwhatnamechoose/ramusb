@@ -146,8 +146,9 @@ python3 -m ramusb
 ### Windows
 
 1. Установите [WinFsp](https://winfsp.dev/) (MSI, нужен администратор).
-2. Скачайте `ramusb-windows-x64.zip` из раздела **Actions → build** или из
-   GitHub Release, распакуйте и запустите `ramusb.exe`.
+2. Скачайте `ramusb.exe` (или архив `ramusb-windows-x64.zip`) со страницы
+   [Releases](https://github.com/idkwhatnamechoose/ramusb/releases/latest)
+   либо из артефактов сборки **Actions → build**, затем запустите `ramusb.exe`.
 
 Либо из исходников (Python 3.11):
 

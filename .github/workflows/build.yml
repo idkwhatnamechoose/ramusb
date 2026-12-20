@@ -105,7 +105,7 @@ jobs:
           pyinstaller --noconfirm --clean --onefile --name ramusb --paths . `
             --distpath dist --workpath build\pyinstaller --specpath build `
             --collect-all winfspy --exclude-module winfspy.tests --exclude-module pytest `
-            --hidden-import winfspy.plumbing._bindings `
+            --hidden-import winfspy.plumbing._bindings --hidden-import _cffi_backend `
             packaging\windows_entry.py
       - name: Smoke test the executable
         shell: pwsh
